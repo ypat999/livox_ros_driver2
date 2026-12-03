@@ -33,6 +33,14 @@ namespace livox_ros {
 
 std::atomic<bool> PubHandler::is_timestamp_sync_;
 
+// LIVOX_HOST_TS=1：点云/IMU 戳统一到宿主时钟。
+// 同步板已保证雷达与相机事件级同时触发，两端各自映射到宿主时钟后即完成
+// 绝对对齐；雷达 GPS 无 fix 时设备戳为陈旧纪元，必须绕开。
+static const bool kForceHostTs = [] {
+  const char* v = std::getenv("LIVOX_HOST_TS");
+  return v != nullptr && v[0] == '1';
+}();
+
 PubHandler &pub_handler() {
   static PubHandler handler;
   return handler;
@@ -102,7 +110,11 @@ void PubHandler::OnLivoxLidarPointCloudCallback(uint32_t handle, const uint8_t d
     return;
   }
 
-  if (data->time_type != kTimestampTypeNoSync) {
+  if (kForceHostTs) {
+    // 宿主打戳时每包时间戳=收包时刻，设备侧 GPS 分帧对齐逻辑失效（两帧并一帧），
+    // 强制走墙钟 publish_interval 分帧路径
+    is_timestamp_sync_.store(false);
+  } else if (data->time_type != kTimestampTypeNoSync) {
     is_timestamp_sync_.store(true);
   } else {
     is_timestamp_sync_.store(false);
@@ -266,13 +278,7 @@ uint64_t PubHandler::GetEthPacketTimestamp(uint8_t timestamp_type, uint8_t* time
   LdsStamp time;
   memcpy(time.stamp_bytes, time_stamp, size);
 
-  // 强制宿主时间戳（LIVOX_HOST_TS=1）：点云/IMU 戳统一到宿主时钟。
-  // 同步板已保证雷达与相机事件级同时触发，两端各自映射到宿主时钟后即完成
-  // 绝对对齐；雷达 GPS 无 fix 时设备戳为陈旧纪元，必须绕开。
-  static const bool kForceHostTs = [] {
-    const char* v = std::getenv("LIVOX_HOST_TS");
-    return v != nullptr && v[0] == '1';
-  }();
+  // 强制宿主时间戳：见文件顶部 kForceHostTs 注释
   if (kForceHostTs) {
     return std::chrono::high_resolution_clock::now().time_since_epoch().count();
   }
