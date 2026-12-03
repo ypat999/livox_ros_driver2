@@ -266,6 +266,17 @@ uint64_t PubHandler::GetEthPacketTimestamp(uint8_t timestamp_type, uint8_t* time
   LdsStamp time;
   memcpy(time.stamp_bytes, time_stamp, size);
 
+  // 强制宿主时间戳（LIVOX_HOST_TS=1）：点云/IMU 戳统一到宿主时钟。
+  // 同步板已保证雷达与相机事件级同时触发，两端各自映射到宿主时钟后即完成
+  // 绝对对齐；雷达 GPS 无 fix 时设备戳为陈旧纪元，必须绕开。
+  static const bool kForceHostTs = [] {
+    const char* v = std::getenv("LIVOX_HOST_TS");
+    return v != nullptr && v[0] == '1';
+  }();
+  if (kForceHostTs) {
+    return std::chrono::high_resolution_clock::now().time_since_epoch().count();
+  }
+
   if (timestamp_type == kTimestampTypeGptpOrPtp ||
       timestamp_type == kTimestampTypeGps) {
     return time.stamp;
